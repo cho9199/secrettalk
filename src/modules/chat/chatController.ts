@@ -408,7 +408,7 @@ export class ChatController implements LifecycleHooks {
       case 'incoming': {
         if (this.d.signaling.state === 'open' || !invite.incoming) return true;
         try {
-          await this.d.signaling.connect();
+          await this.withRetry(() => this.d.signaling.connect());
           const p = await this.d.signaling.peekInvite(invite.incoming.token);
           invite.patchIncoming({ expiresAt: p.expiresAt });
           return true;
