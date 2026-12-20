@@ -13,6 +13,7 @@
     "cap:sync": "cap sync"
   },
   "dependencies": {
+    "@capacitor-community/admob": "^9.1.1",
     "@capacitor/app": "^9.0.2",
     "@capacitor/core": "^9.2.0",
     "@capacitor/filesystem": "^9.0.0",

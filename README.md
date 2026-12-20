@@ -5,6 +5,8 @@ Capacitor + Ionic Vue(TypeScript, Pinia) 기반의 **서버·DB 무저장 1:1 �
 - 대화·파일은 **WebRTC DataChannel(P2P)** 로만 오가고, 어디에도 저장되지 않습니다.
 - 시그널링(초대 링크 교환, SDP/ICE 중계, 접속 상태)만 **Render Web Service `secrettalk`** 의 Node WebSocket 서버(`server/`)가 처리합니다.
   서버는 토큰·세션을 **프로세스 메모리에만** 두며, 채팅/파일 본문은 서버를 지나가지 않습니다.
+- 앱 홈 화면 상단의 **사용 방법** 버튼을 누르면 4단계 가이드(초대 만들기 → 수락 후 연결 → 대화 및 파일 전송 → 나가기 시 완전 삭제)와 유의사항을 모달로 볼 수 있습니다 (`src/components/UsageGuide.vue`).
+- **AdMob 광고**는 2026-12-22 게시자 계정 정지 해제에 맞춰 즉시 켤 수 있는 연동 뼈대만 준비되어 있고, **현재는 완전 무광고**(`VITE_ADMOB_ENABLED=false`)입니다. → 활성화 체크리스트는 **13장**
 - 앱 ID: `com.cho.chat` · 앱 이름: **시크릿톡** (`capacitor.config.ts`)
 
 | 항목 | 값 |
@@ -47,7 +49,7 @@ Capacitor + Ionic Vue(TypeScript, Pinia) 기반의 **서버·DB 무저장 1:1 �
 | Android Studio (최신) | 포함된 JDK 사용 권장, Android SDK 설치 |
 | Google Play 개발자 계정 | `.aab` 업로드용 |
 
-> `tests/` 의 125개 테스트는 Render 없이 로컬에서 `npm test` 로 전부 돌아갑니다.
+> `tests/` 의 143개 테스트는 Render 없이 로컬에서 `npm test` 로 전부 돌아갑니다.
 > (WebSocket 서버 E2E는 테스트가 임시 포트로 `server/` 를 직접 띄워 검증합니다.)
 
 ---
@@ -121,6 +123,12 @@ VITE_LANDING_BASE_URL=https://secrettalk-8vmw.onrender.com
 
 # 공개 STUN (운영 연결률을 높이려면 TURN(TLS) 추가 권장)
 VITE_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
+
+# AdMob (현재 비활성: false → 광고 SDK 초기화·노출 없음. 12/22 활성화 체크리스트는 13장)
+VITE_ADMOB_ENABLED=false
+VITE_ADMOB_APP_ID=ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY
+VITE_ADMOB_BANNER_ID=ca-app-pub-XXXXXXXXXXXXXXXX/1111111111
+VITE_ADMOB_INTERSTITIAL_ID=ca-app-pub-XXXXXXXXXXXXXXXX/2222222222
 ```
 
 - `VITE_SUPABASE_URL` 과 `VITE_SUPABASE_ANON_KEY` 가 **둘 다** 있으면 앱은 Supabase Realtime 시그널링을 사용합니다.
@@ -131,6 +139,8 @@ VITE_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
 - **TURN 안내**: 같은 Wi-Fi 끼리는 STUN 만으로 대개 연결되지만, 셀룰러 ↔ Wi-Fi 처럼 대칭 NAT 환경은 TURN 이 없으면 연결 실패율이 큽니다.
   무료~저가 TURN(Metered, Cloudflare Calls, 자체 coturn 등)을 준비해 `VITE_ICE_SERVERS` JSON 배열에 `{"urls":"turn:...","username":"...","credential":"..."}` 형태로 추가하세요.
   (TURN 자격증명을 코드에 하드코딩하지 말고, 필요하면 `src/config/iceServers.ts` 의 `setIceServersProvider()` 로 단기 자격증명을 주입할 수 있습니다.)
+- **AdMob 설정(`VITE_ADMOB_*`)**: 지금 `.env` 는 `VITE_ADMOB_ENABLED=false` 와 플레이스홀더 ID 라서 빌드해도 광고 SDK 가 전혀 로드·초기화되지 않습니다(완전 무광고).
+  2026-12-22 에 바꿀 위치·순서는 **13장**에 정리되어 있습니다.
 
 ---
 
@@ -139,7 +149,7 @@ VITE_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
 ```bash
 npm ci                 # package-lock.json 기준 설치 (Render 와 동일)
 npm run typecheck      # 타입 검사 (앱 + 서버)
-npm test               # 단위/통합/E2E 테스트 125개
+npm test               # 단위/통합/E2E 테스트 143개
 npm run build          # vue-tsc --noEmit && vite build → dist/ 생성
 ```
 
@@ -203,6 +213,7 @@ npx cap open android
 
 Play Console → 내 앱 → **프로덕션(또는 테스트 트랙) → 새 버전 만들기** → `.aab` 업로드 → 출시 노트 작성 → 검토 제출.
 처음 올리는 앱이라면 앱 내용(개인정보처리방침 URL, 데이터 안전 섹션: “수집·저장 없음”, 광고 없음 등)을 먼저 입력해야 합니다.
+(현재 Play Console 에는 **광고 없음**으로 저장되어 있습니다. 2026-12-22 AdMob 활성화 시 **광고 포함**으로 바꾸는 방법은 13장 ③ 참고.)
 
 ---
 
@@ -269,6 +280,8 @@ src/modules/webrtc/             PeerSession (offer/answer/ICE, epoch, ICE restar
 src/modules/fileTransfer/       FileSender(백프레셔) · FileReceiver · TempCache · Exporter
 src/modules/ephemeralLifecycle/ appStateChange 정책(백그라운드 무제한 유지·프라이버시 마스킹), 클립보드 가드
 src/modules/chat/chatController.ts  오케스트레이터 + purgeAll
+src/modules/ads/admobService.ts  AdMob 연동 뼈대 (홈 하단 배너 · '나가기' 직후 전면 광고, 기본 비활성 → 완전 no-op)
+src/components/UsageGuide.vue   앱 내 ‘사용 방법’ 4단계 가이드 + 유의사항 모달
 src/stores/ + 각 모듈 store     인메모리 Pinia (영속화 플러그인 없음)
 src/config/                     appConfig(Render URL fallback·타임아웃·VITE_*) · iceServers(STUN/TURN 주입)
 tests/                          vitest 단위/통합/E2E + 테스트용 가짜 Supabase 허브
@@ -276,7 +289,7 @@ tests/                          vitest 단위/통합/E2E + 테스트용 가짜 S
 
 ---
 
-## 10. 검증 (`npm test`, 총 125개)
+## 10. 검증 (`npm test`, 총 143개)
 
 | 요구 검증 | 테스트 |
 |---|---|
@@ -289,6 +302,7 @@ tests/                          vitest 단위/통합/E2E + 테스트용 가짜 S
 | PeerSession 협상·재협상·복구 | `tests/peerSession.test.ts` (13) |
 | 초대 링크 파싱 | `tests/inviteLinks.test.ts` (3) |
 | (선택 모드) Supabase 서버리스 시그널링 | `tests/supabaseSignaling.test.ts` (13) |
+| AdMob 안전 가드(비활성/플레이스홀더/비네이티브 시 완전 no-op), 배너·전면 광고 흐름, 정적 가드(dynamic import 전용·노출 위치) | `tests/admobService.test.ts` (18) |
 
 > WebSocket E2E 는 테스트가 임시 포트로 `server/` 를 직접 띄워 검증하므로 Render 없이 로컬에서 돌아갑니다.
 
@@ -327,3 +341,116 @@ tests/                          vitest 단위/통합/E2E + 테스트용 가짜 S
 - **파기의 의미**: JS 문자열은 안전 소거 불가(참조 제거+GC), 클립보드는 best-effort.
 - **인메모리 상태**: 서버는 단일 인스턴스(수평 확장 없음) 기준이며, 프로세스 메모리에만 보관합니다.
 - 푸시·앱 내 QR 스캐너·SAS·실기기 자동 검증은 포함하지 않았습니다.
+
+---
+
+## 13. AdMob 광고 — 2026-12-22 활성화 체크리스트
+
+> **현재 상태(지금 빌드)**: `VITE_ADMOB_ENABLED=false` + 플레이스홀더 ID → 광고 SDK 를 **전혀 로드·초기화·노출하지 않는 완전 무광고** 상태입니다.
+> Play Console 도 **광고 없음**으로 저장되어 있으므로, **12/22 전에는 아래 ①~④ 를 하지 말고 그대로 빌드·업로드**하세요.
+
+### 13-1. 준비된 연동 구조 (파일별 위치)
+
+| 파일 | 역할 |
+|---|---|
+| `package.json` 16행 | `"@capacitor-community/admob": "^9.1.1"` (Capacitor 9 호환, Google Mobile Ads SDK 포함 플러그인) — 이미 설치·lock 반영됨 |
+| `.env` 34~37행 / `.env.example` 36~39행 | `VITE_ADMOB_ENABLED` · `VITE_ADMOB_APP_ID` · `VITE_ADMOB_BANNER_ID` · `VITE_ADMOB_INTERSTITIAL_ID` |
+| `env.d.ts` 14~21행 | 위 4개 `VITE_ADMOB_*` 의 TypeScript 타입 선언 |
+| `src/modules/ads/admobService.ts` | AdMob 서비스 일체(아래 13-2 안전 가드 + 배너·전면 광고 메서드). 광고 플러그인은 이 파일에서만 **dynamic import** |
+| `src/views/HomePage.vue` 30~48행 · 180행 | 홈 화면 진입 시 하단 배너 표시(`admob.showBanner()`), 화면을 떠나거나 ‘사용 방법’ 모달을 열면 숨김(`admob.hideBanner()`), 모달을 닫으면 다시 표시. 상단 ‘사용 방법’ 버튼 `openGuide()` 는 41행, `<UsageGuide>` 는 180행 |
+| `src/views/ChatPage.vue` 25~28행 · 80~100행 | 대화방 진입 시 배너 숨김 + 전면 광고 미리 로드(`prepareInterstitial()`). **사용자가 ‘나가기 → 끝내고 삭제’를 누른 경우에만** `leaveAndPurge()` (80행)에서 `admob.showInterstitial()` (86행) |
+
+**광고 노출 위치(12/22 활성화 시)**
+- **홈 화면 하단 배너**: `HomePage.vue` 진입 시 표시(적응형 배너 · 하단 중앙). 대화방(`ChatPage.vue`)·초대 화면 등 다른 화면으로 나가면 숨김 — 대화방은 광고 없이 깔끔하게 유지.
+- **대화 종료 직후 전면 광고**: 대화방에서 사용자가 **‘나가기’ → ‘끝내고 삭제’** 를 직접 눌렀을 때만 노출. 상대 퇴장(`peer-left`)·연결 실패(`connect-failed`)·오류 종료(`error`) 등 **비의도적 종료에는 노출하지 않음**.
+
+### 13-2. 안전 가드 (No-op) — 지금 빌드가 무광고인 이유
+
+`src/modules/ads/admobService.ts` 의 `isAdmobConfigured()` (56행) 와 `ensureInitialized()` (128행) 가 아래 조건을 **모두** 요구합니다. 하나라도 어긋나면 플러그인을 import 조차 하지 않고 모든 메서드가 `false`/`undefined` 로 끝납니다.
+
+1. `VITE_ADMOB_ENABLED` 가 `true` (현재 `false`)
+2. 앱 ID가 `ca-app-pub-<16자리>~<10자리>` 형식 (`APP_ID_RE`, 41행) — `VITE_ADMOB_APP_ID`
+3. 광고 단위 ID들이 `ca-app-pub-<16자리>/<10자리>` 형식 (`AD_UNIT_ID_RE`, 43행) — `VITE_ADMOB_BANNER_ID`, `VITE_ADMOB_INTERSTITIAL_ID`
+4. 네이티브 앱에서 실행 중 (`Capacitor.isNativePlatform()`) — 웹·테스트(node)에서는 항상 no-op
+
+→ 지금 `.env` 의 플레이스홀더(`ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY` 등)는 X·Y 가 숫자가 아니라 형식 검사를 통과하지 못하므로, 실수로 `VITE_ADMOB_ENABLED=true` 로 바꿔도 광고가 실행되지 않습니다(이중 안전장치).
+광고 초기화·로드·노출 오류는 모두 삼키고 로그만 남기므로 대화·초대 동작에는 영향이 없습니다.
+
+### 13-3. 12/22 활성화 체크리스트 (파일·줄 위치 순서대로)
+
+**① `.env` 에 실제 ID 입력 + 활성화** (`.env` 34~37행)
+
+```env
+VITE_ADMOB_ENABLED=true
+VITE_ADMOB_APP_ID=ca-app-pub-<16자리>~<10자리>          # AdMob 앱 ID
+VITE_ADMOB_BANNER_ID=ca-app-pub-<16자리>/<10자리>       # 홈 하단 배너 광고 단위 ID
+VITE_ADMOB_INTERSTITIAL_ID=ca-app-pub-<16자리>/<10자리> # ‘나가기’ 직후 전면 광고 단위 ID
+```
+
+- ID 위치: AdMob 콘솔 → 앱 → **앱 설정 → 앱 ID**(`~` 가 들어간 값) / **광고 단위 → 배너·전면 광고 단위 ID**(`/` 가 들어간 값).
+- 앱 ID(`~`)와 광고 단위 ID(`/`)를 바꿔 넣지 마세요(형식 검사에서 걸려 광고가 나오지 않습니다).
+- `.env` 는 `.gitignore` 대상이라 GitHub·Render 로 커밋되지 않으며, 빌드 결과물(`dist/`)에 값이 들어갑니다. 값을 바꿨으면 `npm run build` → `npx cap sync android` 를 다시 실행하세요.
+
+**② `android/app/src/main/AndroidManifest.xml` 에 앱 ID 메타데이터 추가**
+
+`npx cap add android` 로 생성된 `android/app/src/main/AndroidManifest.xml` 에서 `<application …>` 태그 안, `</application>` 바로 위에 추가합니다(Capacitor 기본 템플릿에서 대략 15~35행 부근에 있는 `<activity … MainActivity>` 블록 다음).
+
+```xml
+<application
+    android:allowBackup="false"
+    android:icon="@mipmap/ic_launcher"
+    android:label="@string/app_name"
+    android:roundIcon="@mipmap/ic_launcher_round"
+    android:supportsRtl="true"
+    android:theme="@style/AppTheme">
+
+    <!-- ↓ AdMob: 2026-12-22 활성화 시 추가. value 는 .env 의 VITE_ADMOB_APP_ID 와 같은 '앱 ID'(~ 포함, 광고 단위 ID 아님) -->
+    <meta-data
+        android:name="com.google.android.gms.ads.APPLICATION_ID"
+        android:value="ca-app-pub-<16자리>~<10자리>" />
+
+    <activity … android:name=".MainActivity" …>
+      …
+    </activity>
+</application>
+```
+
+- 플러그인 문서 방식인 `android:value="@string/admob_app_id"` + `android/app/src/main/res/values/strings.xml` 의 `<string name="admob_app_id">ca-app-pub-…~…</string>` 참조로 해도 동일하게 동작합니다.
+- **이 메타데이터가 없으면** 12/22 활성화 후 첫 `AdMob.initialize()` 가 실패(로그 `[admob] SDK 초기화 실패…`, `AdMob appId not found`)하므로 광고가 나오지 않습니다(앱이 죽지는 않음).
+- `com.google.android.gms.permission.AD_ID` 권한은 Android 12 이상에서 Google Mobile Ads SDK 병합 매니페스트에 따라 포함 여부가 달라질 수 있습니다. Play Console 데이터 안전 양식의 광고 ID 항목과 함께 Google AdMob 안내를 확인하세요.
+
+**③ Play Console → 앱 콘텐츠 → 광고 → ‘광고 포함’으로 변경 (필수)**
+
+- Play Console → 앱 선택(`시크릿톡 - 기기직접 채팅`, `com.cho.chat`) → **앱 콘텐츠** → **광고** → “앱에 광고가 포함되어 있나요?” → **예, 앱에 광고가 포함되어 있습니다** 로 변경 → 저장.
+- 현재는 **아니요(광고 없음)** 로 저장되어 있으므로, 광고가 들어간 버전을 올리기 전에 반드시 먼저 바꿔야 합니다(허위 신고로 보이지 않게).
+- 데이터 안전 양식의 “수집·저장 없음”은 그대로 유지됩니다. 광고 SDK 가 수집하는 정보(광고 ID 등)는 Google AdMob 의 데이터 안전 안내를 따라 별도로 점검하세요.
+
+**④ 빌드 → 동기화 → .aab**
+
+```bash
+npm run build             # vue-tsc --noEmit && vite build (VITE_ADMOB_* 값이 dist/ 에 반영)
+npx cap sync android      # @capacitor-community/admob 네이티브 플러그인 연결
+# android/app/build.gradle 의 versionCode +1 → Android Studio Build → Generate Signed App Bundle (.aab)
+```
+
+**⑤ 실기기 확인 (안전하게 — 본인 광고 클릭 금지!)**
+
+- 2026-11-23 게시자 계정 정지(`pub-7200030200292009`, 29일)는 **본인이 테스트 삼아 자기 광고를 클릭**해서 일어났습니다. 12/22 이후에도 본인 광고는 절대 클릭하지 말고, **AdMob 콘솔 → 도구 → 테스트 기기(또는 초대) 등록**으로 본인 폰을 테스트 기기로 지정하세요.
+- 실기기 확인만 할 때는 잠시 `.env` 와 `AndroidManifest.xml` 에 Google 공식 **테스트 ID**를 넣어 확인할 수 있습니다(테스트 광고가 나옴).
+  - 테스트 앱 ID: `ca-app-pub-3940256099942544~3347511713`
+  - 테스트 배너 단위: `ca-app-pub-3940256099942544/6300978111`
+  - 테스트 전면 단위: `ca-app-pub-3940256099942544/1033173712`
+  - ⚠️ 확인 후에는 반드시 **실제 ID로 되돌려** 다시 빌드·업로드하세요. 테스트 ID가 들어간 빌드는 출시하면 안 됩니다.
+- 확인할 동작: ① 홈 화면 하단에 배너 표시 ② 대화방(초대 수락 후)에 들어가면 배너가 사라짐 ③ ‘나가기 → 끝내고 삭제’ 직후 전면 광고 표시 ④ 상대가 나가는(`상대가 대화를 종료했습니다`) 경우에는 전면 광고 없이 홈으로 이동 + 배너만 표시.
+
+### 13-4. 광고가 안 나올 때
+
+| 증상 | 확인할 것 |
+|---|---|
+| 광고가 전혀 안 나옴 | ① `.env` 의 `VITE_ADMOB_ENABLED=true` 여부 ② ID 3개가 모두 실제 형식(`~`/`/` 구분)인지 ③ `npm run build` → `npx cap sync android` 재실행 여부 ④ 최신 `.aab` 로 설치했는지 |
+| 앱은 살아 있으나 로그에 `SDK 초기화 실패` / `AdMob appId not found` | `android/app/src/main/AndroidManifest.xml` 에 `com.google.android.gms.ads.APPLICATION_ID` 메타데이터가 들어갔는지(값 = 앱 ID) |
+| 배너만 나오고 전면 광고가 안 나옴 | `VITE_ADMOB_INTERSTITIAL_ID` 가 배너와 다른 **전면 광고 단위** ID인지(배너 단위 ID를 넣으면 로드 실패 — 광고는 조용히 건너뜀) |
+| 대화방에도 배너가 보임 | `ChatPage.vue` 25~28행의 `admob.hideBanner()` 가 실행되는지(`npx cap sync android` 후 최신 빌드인지) |
+| Play Console 에서 광고 정책 경고 | 앱 콘텐츠 → 광고가 **광고 포함**으로 저장되어 있는지, 광고가 대화 입력/전송 버튼을 가리지 않는지(현재 배너는 홈 하단에만 표시) |
+
+> 참고: 개발 환경 Node 가 22 인 경우 `npm install`/`npm ci` 시 `@capacitor-community/admob` 의 `engines: node>=24` 때문에 `EBADENGINE` **경고**만 출력됩니다(설치·빌드·테스트는 정상 통과).

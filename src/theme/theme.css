@@ -107,6 +107,12 @@ body {
   background: rgba(34, 48, 47, 0.12);
 }
 
+/* 사용 방법 가이드 모달 */
+ion-modal.guide-modal {
+  --background: var(--vc-fog);
+  --border-radius: 14px;
+}
+
 :focus-visible {
   outline: 2px solid var(--vc-teal);
   outline-offset: 2px;

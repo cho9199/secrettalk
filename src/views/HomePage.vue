@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { IonButton, IonContent, IonInput, IonPage, IonSpinner, toastController } from '@ionic/vue';
+import { IonButton, IonContent, IonIcon, IonInput, IonPage, IonSpinner, onIonViewDidEnter, onIonViewWillLeave, toastController } from '@ionic/vue';
 import { Share } from '@capacitor/share';
+import { helpCircleOutline } from 'ionicons/icons';
 import QRCode from 'qrcode';
 import { useRuntime } from '@/app/runtime';
+import UsageGuide from '@/components/UsageGuide.vue';
 import { formatRemaining, useNow } from '@/lib/useNow';
+import { admob } from '@/modules/ads/admobService';
 import { BusyError, InviteCooldownError } from '@/modules/chat/chatController';
 import { useInviteStore } from '@/modules/invite/inviteStore';
 import { SignalingError } from '@/modules/signaling/signalingClient';
@@ -19,6 +22,30 @@ const busy = ref(false);
 const pasted = ref('');
 const qrSvg = ref('');
 const totalMs = ref(1);
+const guideOpen = ref(false);
+const homeActive = ref(false);
+
+// 12/22 AdMob 활성화 시에만 동작한다. 현재(VITE_ADMOB_ENABLED=false)는 no-op.
+// 홈 화면 진입 시 하단 배너를 보여 주고, 다른 화면(대화방 등)으로 떠나면 숨긴다.
+onIonViewDidEnter(() => {
+  homeActive.value = true;
+  if (!guideOpen.value) void admob.showBanner();
+});
+onIonViewWillLeave(() => {
+  homeActive.value = false;
+  guideOpen.value = false;
+  void admob.hideBanner();
+});
+
+function openGuide() {
+  guideOpen.value = true;
+  void admob.hideBanner(); // 가이드 모달이 열려 있는 동안에는 하단 배너를 숨긴다
+}
+
+function onGuideClose() {
+  guideOpen.value = false;
+  if (homeActive.value) void admob.showBanner();
+}
 
 const hosted = computed(() => invite.hosted);
 const remainingMs = computed(() => (hosted.value ? hosted.value.expiresAt - now.value : 0));
@@ -102,6 +129,13 @@ async function copyLink() {
   <ion-page>
     <ion-content :fullscreen="true">
       <div class="vc-wrap">
+        <div class="home-top">
+          <ion-button fill="outline" size="small" class="guide-open" @click="openGuide">
+            <ion-icon slot="start" :icon="helpCircleOutline" aria-hidden="true" />
+            사용 방법
+          </ion-button>
+        </div>
+
         <div v-if="session.notice" class="vc-notice" role="status">
           <span>{{ session.notice.text }}</span>
           <ion-button size="small" fill="clear" @click="session.clearNotice()">닫기</ion-button>
@@ -142,12 +176,28 @@ async function copyLink() {
             <p class="vc-note">링크를 열어도 수락하기 전에는 아무 연결도 만들어지지 않아요. 카메라 앱으로 QR을 스캔해도 됩니다.</p>
           </section>
         </template>
+
+        <UsageGuide :open="guideOpen" @close="onGuideClose" />
       </div>
     </ion-content>
   </ion-page>
 </template>
 
 <style scoped>
+.home-top {
+  display: flex;
+  justify-content: flex-end;
+  margin: -0.25rem -0.5rem 0 0;
+}
+.guide-open {
+  --color: var(--vc-teal);
+  --border-color: var(--vc-line);
+  --border-radius: 999px;
+  --padding-start: 0.875rem;
+  --padding-end: 0.875rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
 .qr {
   width: min(16rem, 70vw);
   margin: 1.5rem 0 0.5rem;

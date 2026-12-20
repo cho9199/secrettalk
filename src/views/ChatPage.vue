@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import { IonButton, IonContent, IonFooter, IonHeader, IonIcon, IonPage, IonTextarea, IonToolbar, alertController, toastController } from '@ionic/vue';
+import { IonButton, IonContent, IonFooter, IonHeader, IonIcon, IonPage, IonTextarea, IonToolbar, alertController, onIonViewDidEnter, toastController } from '@ionic/vue';
 import { attach, send } from 'ionicons/icons';
 import { useRuntime } from '@/app/runtime';
 import TransferCard from '@/components/TransferCard.vue';
+import { admob } from '@/modules/ads/admobService';
 import { useTransferStore } from '@/modules/fileTransfer/transferStore';
 import { FileTooLargeError } from '@/modules/fileTransfer/fileTransferService';
 import { TransportError } from '@/modules/webrtc/peerSession';
@@ -18,6 +19,13 @@ const transfers = useTransferStore();
 const text = ref('');
 const content = ref<InstanceType<typeof IonContent> | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
+
+// 12/22 AdMob 활성화 시에만 동작한다. 현재(VITE_ADMOB_ENABLED=false)는 no-op.
+// 대화방은 광고 없이 깔끔하게 유지: 배너를 숨기고, 사용자가 '나가기'를 누를 때 쓸 전면 광고만 미리 로드해 둔다.
+onIonViewDidEnter(() => {
+  void admob.hideBanner();
+  void admob.prepareInterstitial();
+});
 
 const status = computed(() => {
   if (session.phase === 'negotiating') return { label: '연결하는 중…', live: false };
@@ -69,13 +77,23 @@ function onPick(ev: Event) {
   }
 }
 
+async function leaveAndPurge() {
+  try {
+    await controller.leave();
+  } finally {
+    // 사용자가 '나가기 → 끝내고 삭제'를 직접 눌렀을 때만 전면 광고를 노출한다.
+    // (상대 퇴장 peer-left · 연결 실패 · 오류 종료에는 호출하지 않는다)
+    void admob.showInterstitial();
+  }
+}
+
 async function confirmLeave() {
   const a = await alertController.create({
     header: '대화를 끝낼까요?',
     message: '대화 내용과 받은 파일이 이 기기에서 모두 삭제되고, 되돌릴 수 없어요.',
     buttons: [
       { text: '계속 대화', role: 'cancel' },
-      { text: '끝내고 삭제', role: 'destructive', handler: () => void controller.leave() },
+      { text: '끝내고 삭제', role: 'destructive', handler: () => void leaveAndPurge() },
     ],
   });
   await a.present();
