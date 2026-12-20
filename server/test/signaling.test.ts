@@ -264,9 +264,58 @@ describe('세션: SDP/ICE 중계와 재결합', () => {
   });
 
   it('session.close 는 상대에게 알리고 세션을 폐기한다', async () => {
-    const { a, b, sessionId } = await paired();
+    const { a, b, sessionId, bKey } = await paired();
     a.send({ t: 'session.close', sessionId });
     expect(await b.next('session.closed')).toEqual({ t: 'session.closed', sessionId, reason: 'peer_closed' });
     expect(server.stats().sessions).toBe(0);
+    // 명시적으로 종료된 세션은 서버가 살아있는 동안 되살아나지 않는다
+    const b2 = await client();
+    expect(await b2.request({ t: 'session.resume', sessionId, resumeKey: bKey })).toMatchObject({ t: 'error', code: 'unknown_session' });
+  });
+
+  it('서버가 재시작해 메모리 세션이 사라져도, 양쪽의 서명된 resumeKey 로 같은 세션을 복원한다', async () => {
+    const { a, b, sessionId, aKey, bKey } = await paired();
+    await a.close();
+    await b.close();
+
+    // 서버 재시작 (같은 주소·같은 서명 비밀값, 메모리는 비어 있음)
+    await server.close();
+    server = createSignalingServer({ ...DEFAULT_SERVER_CONFIG, host: '127.0.0.1', port }, { now: () => clock.t, autoSweep: false });
+    await server.listen();
+
+    const a2 = await client();
+    const b2 = await client();
+
+    // 먼저 온 쪽: 세션이 복원될 자리를 잡고 상대를 기다린다
+    expect(await a2.request({ t: 'session.resume', sessionId, resumeKey: aKey })).toMatchObject({ t: 'session.resumed', role: 'caller', peerOnline: false });
+    // 다른 쪽이 돌아오면 세션이 복원되고 서로 온라인으로 연결된다
+    expect(await b2.request({ t: 'session.resume', sessionId, resumeKey: bKey })).toMatchObject({ t: 'session.resumed', role: 'callee', peerOnline: true });
+    expect(await a2.next('session.peer')).toEqual({ t: 'session.peer', sessionId, state: 'online' });
+    expect(server.stats().sessions).toBe(1);
+
+    a2.send({ t: 'signal', sessionId, data: OFFER });
+    expect(await b2.next('signal')).toEqual({ t: 'signal', sessionId, data: OFFER });
+  });
+
+  it('재시작 후 기다리던 쪽이 끊기면 예약이 정리되고, 다시 돌아온 연결과 짝지어진다', async () => {
+    const { a, b, sessionId, aKey, bKey } = await paired();
+    await a.close();
+    await b.close();
+    await server.close();
+    server = createSignalingServer({ ...DEFAULT_SERVER_CONFIG, host: '127.0.0.1', port }, { now: () => clock.t, autoSweep: false });
+    await server.listen();
+
+    const a2 = await client();
+    expect(await a2.request({ t: 'session.resume', sessionId, resumeKey: aKey })).toMatchObject({ t: 'session.resumed', peerOnline: false });
+    await a2.close();
+    await settle(); // 서버가 연결 종료를 처리해 예약을 비운다
+
+    const b2 = await client();
+    expect(await b2.request({ t: 'session.resume', sessionId, resumeKey: bKey })).toMatchObject({ t: 'session.resumed', role: 'callee', peerOnline: false });
+
+    const a3 = await client();
+    expect(await a3.request({ t: 'session.resume', sessionId, resumeKey: aKey })).toMatchObject({ t: 'session.resumed', role: 'caller', peerOnline: true });
+    expect(await b2.next('session.peer')).toEqual({ t: 'session.peer', sessionId, state: 'online' });
+    expect(server.stats().sessions).toBe(1);
   });
 });

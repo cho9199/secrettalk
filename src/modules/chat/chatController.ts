@@ -17,6 +17,19 @@ import type { Notice, useSessionStore } from '@/stores/session';
 
 export type PurgeReason = 'user' | ExpireReason | 'peer-left' | 'connect-failed' | 'error';
 
+/**
+ * 세션 복구 결과.
+ *  restored — 시그널링·P2P 모두 복구됨
+ *  waiting  — 시그널링은 붙었고 상대가 아직 오프라인(상대가 돌아오면 이어진다)
+ *  retry    — 콜드 스타트·일시적 네트워크 오류 등. 대화는 유지하고 다시 시도한다
+ *  gone     — 서버가 세션을 명시적으로 종료(상대 퇴장·유예 만료)함 → 파기
+ */
+type RestoreResult = 'restored' | 'waiting' | 'retry' | 'gone';
+
+/** 복구 재시도 백오프 (Render 무료 플랜 콜드 스타트·일시적 네트워크 끊김을 견디기 위함) */
+const RETRY_BASE_MS = 2_000;
+const RETRY_MAX_MS = 30_000;
+
 const PURGE_NOTICE: Record<PurgeReason, Notice | null> = {
   user: null,
   'grace-expired': { kind: 'grace-expired', text: '앱을 벗어난 시간이 길어 대화와 임시 파일이 삭제되었습니다.' },
@@ -77,17 +90,26 @@ export class ChatController implements LifecycleHooks {
   private resumeKey: string | null = null;
   private suspended = false;
   private purging = false;
-  private restoring: Promise<'restored' | 'waiting' | 'failed'> | null = null;
+  private restoring: Promise<RestoreResult> | null = null;
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private peerOnline = true;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryDelayMs = 0;
 
   constructor(private readonly d: ChatControllerDeps) {
     d.signaling.onMessage.on((m) => this.onServerMessage(m));
     d.signaling.onState.on((s) => {
+      if (s !== 'closed' || this.suspended) return;
+      const phase = this.d.stores.session.phase;
       // 대기 중 초대는 서버가 연결 종료 시 즉시 폐기하므로, 포그라운드에서 끊기면 사용자에게 알린다.
-      if (s === 'closed' && !this.suspended && this.d.stores.session.phase === 'hosting') {
+      if (phase === 'hosting') {
         this.d.stores.invite.clearHosted();
         this.d.stores.session.reset({ kind: 'invite-lost', text: '서버와 연결이 끊겨 초대가 취소되었습니다.' });
+        return;
+      }
+      // 포그라운드에서 시그널링이 끊김(서버 재시작·Render 슬립·네트워크 변경) → 조용히 다시 연결해 세션을 되찾는다
+      if (this.sessionId && this.peer && (phase === 'connected' || phase === 'reconnecting' || phase === 'negotiating')) {
+        this.scheduleRetry();
       }
     });
   }
@@ -248,6 +270,7 @@ export class ChatController implements LifecycleHooks {
     if (s === 'open') {
       if (this.connectTimer) clearTimeout(this.connectTimer);
       this.connectTimer = null;
+      this.clearRetry();
       session.setPhase('connected');
     } else if (s === 'reconnecting') {
       if (session.phase === 'connected') session.setPhase('reconnecting');
@@ -362,6 +385,7 @@ export class ChatController implements LifecycleHooks {
 
   suspendTransport(): void {
     this.suspended = true;
+    this.clearRetry(); // 백그라운드에서는 재시도 타이머를 멈추고, 복귀 시 resumeTransport 가 다시 시도한다
     try {
       this.peer?.sendText(encodeFrame({ t: 'presence', s: 'away' }));
     } catch {
@@ -370,7 +394,7 @@ export class ChatController implements LifecycleHooks {
     this.peer?.suspend();
   }
 
-  /** @returns false 면 복구 불가 → 호출자가 파기 */
+  /** @returns false 면 지금 당장은 복구되지 않음 (파기하지 않는다 — 복구 불가는 'gone' 으로 별도 처리) */
   async resumeTransport(): Promise<boolean> {
     this.suspended = false;
     const { session, invite } = this.d.stores;
@@ -378,7 +402,9 @@ export class ChatController implements LifecycleHooks {
       case 'idle':
         return true;
       case 'hosting': // 연결이 끊겼다면 서버가 토큰을 이미 폐기했다
-        return this.d.signaling.state === 'open';
+        if (this.d.signaling.state === 'open') return true;
+        await this.purgeAll('resume-failed');
+        return false;
       case 'incoming': {
         if (this.d.signaling.state === 'open' || !invite.incoming) return true;
         try {
@@ -392,7 +418,18 @@ export class ChatController implements LifecycleHooks {
       }
       default: {
         const r = await this.restoreOnce();
-        if (r === 'failed') return false;
+        if (r === 'gone') {
+          this.clearRetry();
+          await this.purgeAll('resume-failed');
+          return false;
+        }
+        if (r === 'retry') {
+          if (session.phase === 'connected') session.setPhase('reconnecting');
+          this.scheduleRetry();
+          return true; // 대화는 그대로 유지하고 백그라운드에서 다시 시도한다
+        }
+        this.clearRetry();
+        this.markRestored(r);
         this.peer?.resume();
         try {
           this.peer?.sendText(encodeFrame({ t: 'presence', s: 'back' }));
@@ -404,9 +441,46 @@ export class ChatController implements LifecycleHooks {
     }
   }
 
-  /** 채널 복구를 시도하고, 복구 불가면 파기 */
+  /** 채널이 확인된 뒤 'reconnecting' 이면 'connected' 로 되돌린다 */
+  private markRestored(r: RestoreResult): void {
+    if (r === 'restored' && this.d.stores.session.phase === 'reconnecting') this.d.stores.session.setPhase('connected');
+  }
+
+  /** 채널 복구를 시도한다. 일시적 실패로는 파기하지 않고 재시도한다. */
   private async recover(): Promise<void> {
-    if ((await this.restoreOnce()) === 'failed') await this.purgeAll('resume-failed');
+    if (this.suspended || this.purging) return;
+    const r = await this.restoreOnce();
+    if (r === 'gone') {
+      this.clearRetry();
+      await this.purgeAll('resume-failed');
+      return;
+    }
+    if (r === 'retry') {
+      if (this.d.stores.session.phase === 'connected') this.d.stores.session.setPhase('reconnecting');
+      this.scheduleRetry();
+      return;
+    }
+    this.clearRetry();
+    this.markRestored(r);
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.retryDelayMs = 0;
+  }
+
+  private scheduleRetry(): void {
+    if (this.retryTimer || this.restoring || this.suspended || this.purging) return;
+    if (!this.peer || !this.sessionId || this.d.stores.session.phase === 'idle') return;
+    const delay = this.retryDelayMs ? Math.min(this.retryDelayMs * 2, RETRY_MAX_MS) : RETRY_BASE_MS;
+    this.retryDelayMs = delay;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (this.suspended || !this.peer || this.d.stores.session.phase === 'idle') return;
+      void this.recover();
+    }, delay);
+    (this.retryTimer as { unref?: () => void }).unref?.();
   }
 
   private restoreOnce() {
@@ -426,31 +500,43 @@ export class ChatController implements LifecycleHooks {
     throw last;
   }
 
-  private async restore(): Promise<'restored' | 'waiting' | 'failed'> {
+  private async restore(): Promise<RestoreResult> {
     const { signaling, config } = this.d;
     const peer = this.peer;
     const sid = this.sessionId;
     const key = this.resumeKey;
-    if (!peer || !sid || !key) return 'failed';
-    try {
-      if (signaling.state !== 'open') {
+    if (!peer || !sid || !key) return 'gone';
+    /** 반쯤 끊긴 소켓(서버 재시작·네트워크 변경)을 붙잡고 있지 않도록 정리한다. 다음 재시도가 새로 연결한다 */
+    const dropSignaling = () => {
+      if (signaling.state === 'open') signaling.close();
+    };
+    if (signaling.state !== 'open') {
+      try {
         await this.withRetry(() => signaling.connect());
+      } catch {
+        return 'retry'; // Render 콜드 스타트·네트워크 오류 — 대화는 유지하고 다시 시도
+      }
+      try {
         const r = await signaling.resumeSession(sid, key); // 틀린 키/폐기된 세션이면 throw
         this.peerOnline = r.peerOnline;
         this.d.stores.session.peerOnline = r.peerOnline;
+      } catch (e) {
+        dropSignaling();
+        if (e instanceof SignalingError && e.code === 'unknown_session') return 'gone';
+        return 'retry';
       }
-    } catch {
-      return 'failed';
     }
-    if (!this.peerOnline) return 'waiting'; // 상대가 돌아오면 session.peer 이벤트로 이어진다(서버 유예가 상한)
+    if (!this.peerOnline) return 'waiting'; // 상대가 돌아오면 session.peer 이벤트로 이어진다
     try {
       if (peer.role === 'caller') {
         await peer.renegotiate();
         return 'restored';
       }
-      return (await peer.waitAlive(config.renegotiateTimeoutMs)) ? 'restored' : 'waiting';
+      return (await peer.waitAlive(config.renegotiateTimeoutMs)) ? 'restored' : 'retry';
     } catch {
-      return 'failed';
+      // 상대가 아직 깨어나지 않았거나 일시적 네트워크 문제일 수 있다 → 파기하지 않고 재시도
+      dropSignaling();
+      return 'retry';
     }
   }
 
@@ -472,6 +558,7 @@ export class ChatController implements LifecycleHooks {
       this.resumeKey = null;
       this.suspended = false;
       this.restoring = null;
+      this.clearRetry();
       if (this.connectTimer) clearTimeout(this.connectTimer);
       this.connectTimer = null;
 

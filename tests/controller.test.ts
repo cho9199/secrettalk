@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createConfig } from '@/config/appConfig';
+import { BACKGROUND_GRACE_MS, createConfig } from '@/config/appConfig';
 import { BusyError, ChatController, InviteCooldownError } from '@/modules/chat/chatController';
 import { ClipboardGuard } from '@/modules/ephemeralLifecycle/clipboardGuard';
 import { EphemeralLifecycle } from '@/modules/ephemeralLifecycle/lifecycle';
@@ -272,13 +272,13 @@ describe('전량 파기 (purgeAll)', () => {
   });
 });
 
-describe('백그라운드 유예 통합 (lifecycle × controller)', () => {
-  function withLifecycle(c: Ctx) {
+describe('백그라운드 유지 통합 (lifecycle × controller) — 기본은 나가기 전까지 무제한 유지', () => {
+  function withLifecycle(c: Ctx, graceMs: number | null = BACKGROUND_GRACE_MS) {
     let cb: (s: { isActive: boolean }) => void = () => {};
     const lc = new EphemeralLifecycle({
       app: { addListener: async (_e: string, f: typeof cb) => ((cb = f), { remove: async () => {} }) } as never,
       hooks: c.controller,
-      graceMs: 45_000,
+      graceMs,
     });
     return { lc, emit: (isActive: boolean) => cb({ isActive }) };
   }
@@ -310,33 +310,71 @@ describe('백그라운드 유예 통합 (lifecycle × controller)', () => {
     await c.controller.purgeAll('user');
   });
 
-  it('유예(45s) 초과: 백그라운드에서 이미 휘발되고, 복귀해도 이전 대화는 복구되지 않는다', async () => {
+  it('백그라운드에 오래 있어도(45초 초과·12시간) 자동 파기되지 않는다 — 복귀하면 대화·파일·클립보드가 그대로 유지된다', async () => {
     const c = build();
     await connectedAsCaller(c);
-    c.controller.sendMessage('사라질 메시지');
+    c.controller.sendMessage('유지될 메시지');
     c.controller.attachFile(new File([new Uint8Array(10)], 'f.bin'));
-    await c.controller.copyText('사라질 클립보드');
+    await c.controller.copyText('유지될 클립보드');
     const { lc, emit } = withLifecycle(c);
     await lc.start();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 
     emit(false);
     await vi.advanceTimersByTimeAsync(45_000);
-    expect(c.stores.chat.messages).toEqual([]);
-    expect(c.stores.transfer.items).toEqual([]);
-    expect(c.clipboardState.value).toBe('');
-    expect(c.lifecycleStore.masked).toBe(true); // 복귀 전까지 마스크 유지
+    expect(c.stores.chat.messages.map((m) => m.text)).toEqual(['유지될 메시지']);
+    expect(c.stores.transfer.items).toHaveLength(1);
+    expect(c.clipboardState.value).toBe('유지될 클립보드');
+    expect(c.lifecycleStore.masked).toBe(true); // 복귀 전까지 마스크
 
-    c.signaling.calls.length = 0;
+    // 12시간 뒤 복귀 (그 사이 OS 가 소켓을 끊었던 상황)
+    await vi.advanceTimersByTimeAsync(12 * 60 * 60_000);
+    expect(c.stores.chat.messages.map((m) => m.text)).toEqual(['유지될 메시지']);
+    c.signaling.dropSilently();
     emit(true);
     await vi.advanceTimersByTimeAsync(100);
+
     expect(c.lifecycleStore.masked).toBe(false);
-    expect(c.signaling.calls.some((x) => x.startsWith('resume') || x === 'connect')).toBe(false); // 재협상 시도 없음
-    expect(c.stores.chat.messages).toEqual([]);
-    expect(c.stores.session).toMatchObject({ phase: 'idle', notice: { kind: 'grace-expired' } });
+    expect(c.signaling.calls).toEqual(expect.arrayContaining(['resume:S1']));
+    expect(c.stores.chat.messages.map((m) => m.text)).toEqual(['유지될 메시지']);
+    expect(c.clipboardState.value).toBe('유지될 클립보드');
+    expect(c.stores.session).toMatchObject({ phase: 'connected', notice: null });
+    expect(() => c.controller.sendMessage('복귀 후')).not.toThrow();
+    await c.controller.purgeAll('user');
   });
 
-  it('복귀 시 서버가 세션을 이미 폐기했다면(unknown_session) 즉시 파기', async () => {
+  it('복귀 시 일시적 연결 실패(타임아웃·콜드 스타트)로는 파기하지 않고 대화를 유지한 채 재시도해 복구한다', async () => {
+    const c = build();
+    await connectedAsCaller(c);
+    c.controller.sendMessage('지켜질 메시지');
+    const { lc, emit } = withLifecycle(c);
+    await lc.start();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+
+    emit(false);
+    c.signaling.dropSilently();
+    c.signaling.resumeError = new SignalingError('timeout'); // Render 콜드 스타트·일시적 네트워크 오류
+    await vi.advanceTimersByTimeAsync(60_000);
+    emit(true);
+    await vi.advanceTimersByTimeAsync(100);
+
+    // 성급히 파기하지 않는다: 대화는 그대로, 상태는 재연결 중
+    expect(c.stores.chat.messages.map((m) => m.text)).toEqual(['지켜질 메시지']);
+    expect(c.stores.session).toMatchObject({ phase: 'reconnecting', notice: null });
+    expect(c.signaling.calls).toContain('resume:S1');
+
+    // 다음 재시도에서 서버가 응답하면 대화를 그대로 이어 간다
+    c.signaling.resumeError = null;
+    c.signaling.calls.length = 0;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(c.stores.chat.messages.map((m) => m.text)).toEqual(['지켜질 메시지']);
+    expect(c.stores.session).toMatchObject({ phase: 'connected', notice: null });
+    expect(c.signaling.calls).toEqual(expect.arrayContaining(['connect', 'resume:S1']));
+    await c.controller.purgeAll('user');
+  });
+
+  it('복귀 시 서버가 세션을 이미 명시적으로 종료했다면(unknown_session) 그때는 파기한다', async () => {
     const c = build();
     await connectedAsCaller(c);
     c.controller.sendMessage('msg');
@@ -351,6 +389,24 @@ describe('백그라운드 유예 통합 (lifecycle × controller)', () => {
     await vi.advanceTimersByTimeAsync(3_000);
     expect(c.stores.chat.messages).toEqual([]);
     expect(c.stores.session).toMatchObject({ phase: 'idle', notice: { kind: 'resume-failed' } });
+  });
+
+  it('포그라운드에서 시그널링이 끊기면(서버 재시작 등) 파기하지 않고 조용히 재연결해 세션을 되찾는다', async () => {
+    const c = build();
+    await connectedAsCaller(c);
+    c.controller.sendMessage('끝까지 남을 메시지');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+
+    c.signaling.close(); // 서버 재시작·Render 슬립으로 소켓이 닫힌 상황 (앱은 포그라운드)
+    c.signaling.calls.length = 0;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(c.signaling.calls).toEqual(expect.arrayContaining(['connect', 'resume:S1']));
+    expect(c.stores.chat.messages.map((m) => m.text)).toEqual(['끝까지 남을 메시지']);
+    expect(c.stores.session).toMatchObject({ phase: 'connected', notice: null });
+    expect(() => c.controller.sendMessage('복구 후')).not.toThrow();
+    await c.controller.purgeAll('user');
   });
 });
 

@@ -1,6 +1,8 @@
 import type { C2S, SignalPayload } from '../../shared/protocol';
 
 const MAX_ID = 64;
+/** resumeKey 는 (sessionId, role) HMAC 서명 토큰이다(약 70자) */
+const MAX_RESUME_KEY = 128;
 const MAX_SDP = 20_000;
 const MAX_CANDIDATE = 2_000;
 
@@ -65,7 +67,7 @@ export function parseC2S(raw: string): C2S | null {
     case 'invite.decline':
       return isStr(reqId, 32) && isStr(m.token, MAX_ID) ? { t: 'invite.decline', reqId, token: m.token, block: m.block === true } : null;
     case 'session.resume':
-      return isStr(reqId, 32) && isStr(m.sessionId, MAX_ID) && isStr(m.resumeKey, MAX_ID)
+      return isStr(reqId, 32) && isStr(m.sessionId, MAX_ID) && isStr(m.resumeKey, MAX_RESUME_KEY)
         ? { t: 'session.resume', reqId, sessionId: m.sessionId, resumeKey: m.resumeKey }
         : null;
     case 'session.close':

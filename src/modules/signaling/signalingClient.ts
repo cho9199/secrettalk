@@ -5,6 +5,12 @@ export type SignalingState = 'idle' | 'connecting' | 'open' | 'closed';
 
 /** Render 무료 플랜 콜드 스타트(최대 50초+)를 견디기 위한 기본 연결 타임아웃 */
 export const DEFAULT_CONNECT_TIMEOUT_MS = 60_000;
+/**
+ * Render 무료 플랜은 15분 동안 들어오는 HTTP·WebSocket 메시지가 없으면 슬립한다.
+ * 채팅 중에는 시그널링 트래픽이 없으므로, 세션을 유지하도록 5분마다 가벼운 ping 을 보낸다.
+ * (앱이 백그라운드로 가면 JS 타이머가 멈추므로 그때는 슬립을 허용하고, 복귀 시 재결합한다)
+ */
+export const DEFAULT_KEEPALIVE_MS = 5 * 60_000;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type Req = DistributiveOmit<Extract<C2S, { reqId: string }>, 'reqId'>;
@@ -23,6 +29,8 @@ export interface SignalingOptions {
   WebSocketCtor?: typeof WebSocket;
   requestTimeoutMs?: number;
   connectTimeoutMs?: number;
+  /** 슬립 방지용 ping 주기(ms). 0 이면 끔 */
+  keepAliveMs?: number;
 }
 
 /**
@@ -68,6 +76,7 @@ export class SignalingClient implements SignalingTransport {
   private connecting: Promise<string> | null = null;
   private pending = new Map<string, Pending>();
   private seq = 0;
+  private keepAlive: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly url: string,
@@ -115,6 +124,7 @@ export class SignalingClient implements SignalingTransport {
           clearTimeout(timer);
           this.clientId = msg.clientId;
           this.setState('open');
+          this.startKeepAlive();
           resolve(msg.clientId);
           return;
         }
@@ -139,7 +149,28 @@ export class SignalingClient implements SignalingTransport {
     return p;
   }
 
+  private startKeepAlive() {
+    this.stopKeepAlive();
+    const ms = this.opts.keepAliveMs ?? DEFAULT_KEEPALIVE_MS;
+    if (!(ms > 0)) return;
+    this.keepAlive = setInterval(() => {
+      if (this.state !== 'open') return;
+      try {
+        this.send({ t: 'ping' });
+      } catch {
+        /* 닫히는 중 */
+      }
+    }, ms);
+    (this.keepAlive as { unref?: () => void }).unref?.();
+  }
+
+  private stopKeepAlive() {
+    if (this.keepAlive) clearInterval(this.keepAlive);
+    this.keepAlive = null;
+  }
+
   private handleClosed() {
+    this.stopKeepAlive();
     this.ws = null;
     this.clientId = null;
     for (const [id, p] of this.pending) {

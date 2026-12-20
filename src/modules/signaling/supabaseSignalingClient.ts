@@ -106,7 +106,7 @@ const BASE_DEFAULTS = {
   declineCooldownMs: 30_000,
   blockMs: 60 * 60_000,
   maxPendingInvites: 3,
-  sessionGraceMs: 60_000,
+  sessionGraceMs: 24 * 60 * 60_000, // 나가기 전까지 유지 — 상대가 하루 동안 돌아오지 않으면 종료
   failureWindowMs: 60_000,
   maxFailuresPerWindow: 10,
   tombstoneMs: 3_000,

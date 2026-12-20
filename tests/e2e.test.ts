@@ -203,6 +203,20 @@ describe('E2E: 실제 시그널링 서버 + 실제 SignalingClient + 연결된 �
     port = await server.listen();
   });
 
+  it('SignalingClient: 슬립 방지용 ping 을 주기적으로 보내고, 연결이 닫히면 타이머를 멈춘다', async () => {
+    const live = new SignalingClient(`ws://127.0.0.1:${port}`, { requestTimeoutMs: 1000, keepAliveMs: 30 });
+    clients.push(live);
+    const wire: string[] = [];
+    const orig = live.send.bind(live);
+    live.send = (m) => (wire.push(JSON.stringify(m)), orig(m));
+    await live.connect();
+    await until(() => wire.filter((f) => f.includes('"ping"')).length >= 1, 'keepalive ping');
+    live.close();
+    const count = wire.length;
+    await new Promise((r) => setTimeout(r, 80));
+    expect(wire.length).toBe(count); // close 후에는 ping 이 더 나가지 않는다
+  });
+
   it('백그라운드 후 유예 내 복귀: WebSocket 이 끊겨도 resumeKey 로 재결합해 대화가 유지된다', async () => {
     const { a, b } = await pair();
     a.controller.sendMessage('유지');
@@ -234,5 +248,35 @@ describe('E2E: 실제 시그널링 서버 + 실제 SignalingClient + 연결된 �
     await until(() => a.stores.session.phase === 'idle', 'A purged');
     expect(a.stores.chat.messages).toEqual([]);
     expect(a.stores.session.notice?.kind).toBe('peer-left');
+  });
+
+  it('서버가 재시작(Render 슬립·재배포)해 세션 메모리가 사라져도 양쪽이 돌아오면 대화가 유지되고 다시 이어진다', async () => {
+    const { a, b } = await pair();
+    a.controller.sendMessage('재시작을 견딜 메시지');
+    await until(() => b.stores.chat.messages.length === 1, 'recv');
+
+    // 양쪽 다 백그라운드 + OS 가 소켓을 끊고, 그 사이 서버가 재시작되어 메모리의 세션이 사라짐
+    a.controller.suspendTransport();
+    b.controller.suspendTransport();
+    a.signaling.close();
+    b.signaling.close();
+    await server.close();
+    server = createSignalingServer({ ...DEFAULT_SERVER_CONFIG, host: '127.0.0.1', port }, { now: () => clock.t, autoSweep: false });
+    await server.listen();
+
+    // 먼저 돌아온 쪽: 대화를 파기하지 않고 상대를 기다린다
+    expect(await a.controller.resumeTransport()).toBe(true);
+    expect(a.stores.chat.messages.map((m) => m.text)).toEqual(['재시작을 견딜 메시지']);
+    expect(a.stores.session.phase).not.toBe('idle');
+    expect(a.stores.session.peerOnline).toBe(false);
+
+    // 다른 쪽이 돌아오면 세션이 복원되고 P2P 가 다시 이어진다
+    expect(await b.controller.resumeTransport()).toBe(true);
+    await until(() => a.stores.session.peerOnline && a.stores.session.phase === 'connected', 'A reconnected');
+    await until(() => b.stores.session.phase === 'connected', 'B connected');
+    expect(b.stores.chat.messages.map((m) => m.text)).toEqual(['재시작을 견딜 메시지']);
+    a.controller.sendMessage('재시작 후 메시지');
+    await until(() => b.stores.chat.messages.length === 2, 'post-restart message');
+    expect(b.stores.chat.messages.map((m) => m.text)).toEqual(['재시작을 견딜 메시지', '재시작 후 메시지']);
   });
 });

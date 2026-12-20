@@ -106,7 +106,7 @@ async function exportFile(id: number) {
 
     <ion-content ref="content" :fullscreen="true">
       <div class="vc-wrap list">
-        <p v-if="!chat.messages.length && !transfers.items.length" class="vc-note empty">첫 메시지를 보내 보세요. 이 대화는 나가거나 앱을 오래 벗어나면 사라져요.</p>
+        <p v-if="!chat.messages.length && !transfers.items.length" class="vc-note empty">첫 메시지를 보내 보세요. 이 대화는 나가기를 누르면 사라져요.</p>
 
         <div v-for="m in chat.messages" :key="m.id" class="msg" :class="m.from">
           <span class="bubble">{{ m.text }}</span>

@@ -32,7 +32,7 @@ Capacitor + Ionic Vue(TypeScript, Pinia) 기반의 **서버·DB 무저장 1:1 �
     │                                               │ 토큰 1회 소비 → sessionId/resumeKey 발급
     │  ◀════════════ SDP/ICE 중계 (Render WebSocket) ══════════════▶  │
     │  ◀════════════ WebRTC DataChannel: 채팅·파일 ═════════════════▶ │  ← Render 를 지나지 않음
-    │ 앱 이탈/종료 → 양쪽 즉시 휘발                    │
+    │ '나가기' → 양쪽 즉시 휘발                     │  화면 꺼짐·다른 앱 사용 → 대화 유지        │
 ```
 
 ---
@@ -47,7 +47,7 @@ Capacitor + Ionic Vue(TypeScript, Pinia) 기반의 **서버·DB 무저장 1:1 �
 | Android Studio (최신) | 포함된 JDK 사용 권장, Android SDK 설치 |
 | Google Play 개발자 계정 | `.aab` 업로드용 |
 
-> `tests/` 의 114개 테스트는 Render 없이 로컬에서 `npm test` 로 전부 돌아갑니다.
+> `tests/` 의 125개 테스트는 Render 없이 로컬에서 `npm test` 로 전부 돌아갑니다.
 > (WebSocket 서버 E2E는 테스트가 임시 포트로 `server/` 를 직접 띄워 검증합니다.)
 
 ---
@@ -91,6 +91,7 @@ Render 무료 플랜은 **15분 미사용 시 슬립**하고, 다음 요청이 �
 - 앱의 시그널링 WebSocket 연결 타임아웃은 이를 견디도록 **60초**(`DEFAULT_SIGNALING_CONNECT_TIMEOUT_MS`)로 설정되어 있습니다.
 - 자고 있는 상태에서 앱으로 처음 초대를 만들면 “초대 링크 생성 중…” 화면이 최대 1분가량 걸릴 수 있고, 그 뒤에는 바로 붙습니다.
 - 슬립 상태에서는 메모리(대기 초대·세션)가 초기화되므로, **진행 중이던 초대는 만료**됩니다. (초대를 만들 때 서버가 깨어나므로 평소에는 문제 없음)
+  세션은 양측이 가진 **HMAC 서명 resumeKey** 로 같은 `sessionId` 를 다시 모으면 복원되므로, 슬립 뒤에도 대화가 유지됩니다. (앱이 켜져 있는 동안에는 5분마다 가벼운 ping 으로 슬립을 막습니다)
 
 ### 서버가 제공하는 엔드포인트 (`server/src/server.ts`)
 
@@ -138,7 +139,7 @@ VITE_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
 ```bash
 npm ci                 # package-lock.json 기준 설치 (Render 와 동일)
 npm run typecheck      # 타입 검사 (앱 + 서버)
-npm test               # 단위/통합/E2E 테스트 114개
+npm test               # 단위/통합/E2E 테스트 125개
 npm run build          # vue-tsc --noEmit && vite build → dist/ 생성
 ```
 
@@ -224,10 +225,12 @@ Play Console → 내 앱 → **프로덕션(또는 테스트 트랙) → 새 버
 - **초대**: `invite.create` → 22자 base64url 토큰(128-bit), TTL **10분** (`INVITE_TTL_MS` 로 10~15분 범위 조정 가능).
   - 클라이언트당 대기 초대 최대 3개, 거절 시 초대자 쿨다운 30초, 차단 시 1시간, 실패 시도 1분당 10회 제한.
 - **수락**: `invite.accept` 에서 토큰 **1회 소비** → `sessionId`·양측 `resumeKey` 발급.
-- **세션**: `signal`(SDP/ICE) 중계만 수행. 한쪽이 끊겨도 60초(`SESSION_GRACE_MS`) 유지, `session.resume` 으로 재결합. 25초 하트비트(ping/pong)로 죽은 소켓 정리.
+- **세션**: `signal`(SDP/ICE) 중계만 수행. 앱은 사용자가 ‘나가기’를 누를 때까지 대화를 유지하므로, 한쪽이 끊겨도 **24시간**(`DEFAULT_SESSION_GRACE_MS`, `SESSION_GRACE_MS` 로 조정 가능) 유지하고 `session.resume` 으로 재결합합니다. 25초 하트비트(ping/pong)로 죽은 소켓을 정리하고, 클라이언트는 5분마다 ping 을 보내 Render 슬립(15분 무트래픽)을 막습니다.
+  - `resumeKey` 는 `(sessionId, role)` HMAC 서명 토큰이라, Render 무료 플랜 슬립·재배포로 서버 메모리가 비워져도 양측이 돌아오면 같은 `sessionId` 로 세션을 복원합니다. (`SESSION_SECRET` 환경변수로 서명 비밀값 지정 — 미설정 시 서버 기본값 사용)
+  - 명시적으로 종료(`session.close`·유예 만료 `sweep`)된 세션은 서버가 살아있는 동안 재결합을 거절합니다.
 - **초대자 이탈**: 소켓이 닫히면 그 클라이언트의 대기 초대는 즉시 폐기.
 - **로그**: 토큰·SDP·사용자 식별 정보를 남기지 않음. 기동 로그는 `[signaling] listening on :<port> (invite ttl 10 min, in-memory only)` 한 줄.
-- **환경변수**: `PORT`(Render 주입), `HOST`(기본 `0.0.0.0`), `APP_SCHEME`(기본 `myapp`), `INVITE_TTL_MS` 등 (`server/src/config.ts`).
+- **환경변수**: `PORT`(Render 주입), `HOST`(기본 `0.0.0.0`), `APP_SCHEME`(기본 `myapp`), `INVITE_TTL_MS`, `SESSION_GRACE_MS`(기본 24시간), `SESSION_SECRET`(resumeKey 서명) 등 (`server/src/config.ts`).
 
 로컬에서 서버만 띄워 보려면:
 
@@ -264,7 +267,7 @@ src/modules/signaling/
 src/modules/invite/             링크 생성·파싱, 딥링크, 초대 스토어
 src/modules/webrtc/             PeerSession (offer/answer/ICE, epoch, ICE restart→재생성), frames
 src/modules/fileTransfer/       FileSender(백프레셔) · FileReceiver · TempCache · Exporter
-src/modules/ephemeralLifecycle/ appStateChange 정책(유예 45초), 클립보드 가드
+src/modules/ephemeralLifecycle/ appStateChange 정책(백그라운드 무제한 유지·프라이버시 마스킹), 클립보드 가드
 src/modules/chat/chatController.ts  오케스트레이터 + purgeAll
 src/stores/ + 각 모듈 store     인메모리 Pinia (영속화 플러그인 없음)
 src/config/                     appConfig(Render URL fallback·타임아웃·VITE_*) · iceServers(STUN/TURN 주입)
@@ -273,15 +276,15 @@ tests/                          vitest 단위/통합/E2E + 테스트용 가짜 S
 
 ---
 
-## 10. 검증 (`npm test`, 총 114개)
+## 10. 검증 (`npm test`, 총 125개)
 
 | 요구 검증 | 테스트 |
 |---|---|
-| WebSocket 서버: 토큰 만료·쿨다운·차단·1회 소비·대기 초대 3개·실패 제한 등 서버 규칙 | `server/test/*` (23) |
-| WebSocket E2E: 초대→수락→P2P→채팅·파일→휘발, 연결 실패/종료 처리, 백그라운드 재결합 | `tests/e2e.test.ts` (6) |
-| 수락 전 PC/채널 미생성, peek 전용 딥링크, 수락 클릭 시에만 accept | `tests/controller.test.ts` (21) |
+| WebSocket 서버: 토큰 만료·쿨다운·차단·1회 소비·대기 초대 3개·실패 제한, 세션 유예·재시작 복원 등 서버 규칙 | `server/test/*` (26) |
+| WebSocket E2E: 초대→수락→P2P→채팅·파일→휘발, 연결 실패/종료 처리, 백그라운드 재결합, 서버 재시작 복원, keepalive | `tests/e2e.test.ts` (8) |
+| 수락 전 PC/채널 미생성, peek 전용 딥링크, 수락 클릭 시에만 accept, 무제한 유지·복구 재시도 | `tests/controller.test.ts` (23) |
 | 청크 백프레셔·상한·정체/취소, 임시 파일 파기 | `tests/fileTransfer.test.ts` (16) |
-| 유예 45초·벽시계 재검사·경계값 | `tests/lifecycle.test.ts` (11) |
+| 백그라운드 무제한 유지·마스킹·복구 실패 시 비파기·유한 유예(벽시계 재검사·경계값) | `tests/lifecycle.test.ts` (15) |
 | 무저장 정적 가드(localStorage/IndexedDB/SQLite 등 금지, Pinia persist 금지) | `tests/noPersistence.test.ts` (8) |
 | PeerSession 협상·재협상·복구 | `tests/peerSession.test.ts` (13) |
 | 초대 링크 파싱 | `tests/inviteLinks.test.ts` (3) |
@@ -293,9 +296,10 @@ tests/                          vitest 단위/통합/E2E + 테스트용 가짜 S
 1. Render `https://secrettalk-8vmw.onrender.com/healthz` 가 `ok` 인지 확인(슬립 상태면 첫 요청이 50초 이상 걸릴 수 있음).
 2. 두 기기(셀룰러 ↔ Wi-Fi, TURN 포함)에서 초대 → 확인 화면 → 수락 → 채팅 → 20MB 파일 전송(바이트 일치).
 3. 카카오톡/문자로 `https://secrettalk-8vmw.onrender.com/i/<token>` 링크 전송 후 미리보기 생성 → 이후 앱에서 수락 가능한지(토큰 미소비).
-4. 30초 백그라운드 후 복귀 → 대화 유지·메시지 재개 / 60초 초과 → 홈 + “대화가 종료되었습니다” 안내.
-5. 앱 전환기에서 대화 화면 마스킹, 강제 종료 후 재실행 시 홈(대화 없음, 캐시 폴더 비어 있음).
-6. Render 대시보드 → `Logs` 에서 오류 없이 접속이 붙는지 확인(토큰은 로그에 남지 않음).
+4. 채팅 중 화면을 끄거나 다른 앱을 1시간 이상 쓰다가 돌아오면 → 대화·파일이 그대로 남아 있고 자동으로 재연결됨(백그라운드 자동 삭제 없음). 두 기기 모두 오래 꺼 두었다 돌아와도 유지.
+5. ‘나가기’를 누르면 → 양쪽 모두 즉시 삭제 + “상대가 대화를 종료했습니다” 안내.
+6. 앱 전환기에서 대화 화면 마스킹, 강제 종료(OS가 앱 프로세스를 죽임) 후 재실행 시 홈(대화 없음, 캐시 폴더 비어 있음).
+7. Render 대시보드 → `Logs` 에서 오류 없이 접속이 붙는지 확인(토큰은 로그에 남지 않음).
 
 ---
 
@@ -316,10 +320,10 @@ tests/                          vitest 단위/통합/E2E + 테스트용 가짜 S
 
 ## 12. 알려진 한계 (Render WebSocket 모드 기준)
 
-- **무료 플랜 슬립**: 15분 미사용 시 슬립, 첫 요청은 50초 이상 지연될 수 있습니다(앱 연결 타임아웃 60초). 슬립 시 메모리의 대기 초대·세션은 사라집니다.
-- **인메모리 상태**: 서버 재배포/재시작/슬립 시 대기 초대와 세션이 초기화됩니다. 서버는 단일 인스턴스(수평 확장 없음) 기준입니다.
+- **무료 플랜 슬립**: 15분 무트래픽 시 슬립, 첫 요청은 50초 이상 지연될 수 있습니다(앱 연결 타임아웃 60초, 앱은 백오프로 재시도). 앱이 켜져 있는 동안에는 5분마다 ping 을 보내 슬립을 막고, 슬립으로 메모리의 세션이 사라져도 서명된 resumeKey 로 양측이 돌아오면 세션을 복원합니다. 대기 중이던 초대는 슬립 시 사라집니다.
+- **백그라운드 유지의 한계**: 기본 정책은 ‘나가기’를 누르기 전까지 유지입니다. 다만 ① **안드로이드 OS가 메모리 회수로 앱 프로세스를 강제 종료**하면 인메모리 대화는 함께 사라지고(재실행 시 홈), ② 두 기기의 망이 완전히 바뀐 경우(예: 셀룰러↔Wi-Fi) TURN 서버가 없으면 P2P 재연결이 막힐 수 있으며, ③ 상대가 ‘나가기’를 누르거나 서버 유예(24시간)를 넘겨 세션이 종료되면 그때는 양쪽이 파기됩니다. iOS/Android 는 백그라운드에서 소켓/WebRTC 를 중단할 수 있어 복귀 시 `connect()`→`resumeSession()`(또는 서명 토큰으로 세션 복원)→ICE restart/재생성 경로에 의존합니다.
 - **중계자 신뢰**: 시그널링(SDP/ICE)은 서버를 거치므로, 서버 운영자를 신뢰해야 합니다. 채팅·파일 본문은 P2P(WebRTC DTLS)로만 오갑니다. 대화 시작 시 짧은 확인 코드(SAS) 대조를 권장(미구현).
 - **마스킹은 웹 레이어**: OS 스냅샷 보호는 네이티브(`FLAG_SECURE` 등) 보강이 필요합니다.
 - **파기의 의미**: JS 문자열은 안전 소거 불가(참조 제거+GC), 클립보드는 best-effort.
-- **백그라운드 네트워크**: iOS/Android 는 백그라운드에서 소켓/WebRTC 를 중단할 수 있어 복귀 시 `connect()`→`resumeSession()`→ICE restart/재생성 경로에 의존합니다. 유예(45초, 서버 유예 60초)를 넘기면 양쪽 모두 파기됩니다.
+- **인메모리 상태**: 서버는 단일 인스턴스(수평 확장 없음) 기준이며, 프로세스 메모리에만 보관합니다.
 - 푸시·앱 내 QR 스캐너·SAS·실기기 자동 검증은 포함하지 않았습니다.

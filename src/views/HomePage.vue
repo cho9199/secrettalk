@@ -121,13 +121,13 @@ async function copyLink() {
             <ion-button fill="outline" @click="copyLink">링크 복사</ion-button>
           </div>
           <ion-button fill="clear" color="danger" @click="controller.cancelInvite()">초대 취소</ion-button>
-          <p class="vc-note">이 화면을 닫거나 오래 벗어나면 초대는 바로 사라져요.</p>
+          <p class="vc-note">초대는 10분 뒤 만료되고, 앱을 벗어나 연결이 끊기면 취소돼요.</p>
         </template>
 
         <!-- 시작 -->
         <template v-else>
           <h1 class="vc-title">저장되지 않는 대화</h1>
-          <p class="vc-lede">두 기기가 직접 연결되고, 대화와 파일은 서버나 기기 어디에도 남지 않아요. 앱을 오래 벗어나면 사라집니다.</p>
+          <p class="vc-lede">두 기기가 직접 연결되고, 대화와 파일은 서버나 기기 어디에도 남지 않아요. 대화는 나가기를 누를 때까지 유지됩니다.</p>
 
           <ion-button expand="block" :disabled="busy || cooldownMs > 0" @click="createInvite">
             <ion-spinner v-if="busy" name="dots" />

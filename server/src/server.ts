@@ -69,7 +69,7 @@ export function createSignalingServer(cfg: ServerConfig, deps: ServerDeps = {}):
   const now = deps.now ?? Date.now;
   const store = new InviteStore(cfg.inviteTtlMs, now);
   const cooldown = new CooldownRegistry(now);
-  const sessions = new SessionRegistry(cfg.sessionGraceMs, now);
+  const sessions = new SessionRegistry(cfg.sessionGraceMs, now, cfg.resumeSecret);
   const clients = new Map<string, ClientConn>();
   let timers: NodeJS.Timeout[] = [];
 

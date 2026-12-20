@@ -7,7 +7,7 @@ export interface LifecycleHooks {
   hasEphemeralState(): boolean;
   /** 데이터 채널 일시 중단(송신 게이트 닫기 + 상대에게 자리비움 알림) */
   suspendTransport(): void;
-  /** 유예 내 복귀: 시그널링 재결합 + 채널 복구. false 면 복구 불가 */
+  /** 포그라운드 복귀: 시그널링 재결합 + 채널 복구 시도. false 면 지금 당장은 복구되지 않음 */
   resumeTransport(): Promise<boolean>;
   /** 인메모리 대화·파일 큐·임시 파일·클립보드 임시 상태 파기 */
   purgeAll(reason: ExpireReason): Promise<void>;
@@ -18,21 +18,24 @@ export interface LifecycleHooks {
 export interface LifecycleDeps {
   app: Pick<typeof CapApp, 'addListener'>;
   hooks: LifecycleHooks;
-  graceMs: number;
+  /** null = 무제한(나가기 전까지 유지). 숫자면 그 시간이 지나 백그라운드에서 파기(예전 동작) */
+  graceMs: number | null;
   /** 시계 주입(테스트). 기본 Date.now */
   now?: () => number;
 }
 
 /**
- * 백그라운드 휘발 정책(실용 모드).
+ * 백그라운드 정책(나가기 전까지 유지 모드).
  *
- *  inactive/background ─▶ 즉시 마스킹 + 채널 서스펜드 + 유예 타이머(graceMs) 시작
- *  foreground
- *    ├ 경과 < graceMs  ─▶ 마스크 해제 + 세션 재협상 시도 (실패 시 파기)
- *    └ 경과 ≥ graceMs  ─▶ 파기 (복구 시도 없음)
+ *  inactive/background ─▶ 즉시 프라이버시 마스킹 + 채널 서스펜드
+ *                         (graceMs 가 null 이면 타이머 없음 — 대화를 자동 삭제하지 않는다)
+ *  foreground           ─▶ 마스크 해제 + 세션 재협상 시도
+ *                         (graceMs 가 숫자이고 경과 ≥ graceMs 일 때만 파기)
  *
- * 모바일 OS 는 백그라운드의 JS 타이머를 멈출 수 있으므로, 타이머와 별개로
- * "복귀 시점의 벽시계 경과시간"을 반드시 다시 검사한다.
+ * 복귀 시 재연결이 바로 안 될 수 있으므로(Render 무료 플랜 콜드 스타트·일시적 네트워크 끊김),
+ * 여기서는 복구 실패만으로 파기하지 않는다. 재시도와 최종 종료는 컨트롤러가 맡는다:
+ *  - 일시적 실패 → 대화 유지 + 백오프 재시도
+ *  - 서버가 세션을 명시적으로 종료(peer-left/peer_gone)했거나 사용자가 '나가기'를 누른 경우에만 종료
  */
 export class EphemeralLifecycle {
   private handle: { remove(): Promise<void> } | null = null;
@@ -71,7 +74,10 @@ export class EphemeralLifecycle {
     this.purgedInBackground = false;
     this.d.hooks.setMasked(true);
     this.d.hooks.suspendTransport();
-    this.timer = setTimeout(() => void this.expireInBackground(), this.d.graceMs);
+    if (this.d.graceMs !== null) {
+      // 유한 유예가 설정된 경우에만 타이머로 파기한다 (기본값 null = 무제한)
+      this.timer = setTimeout(() => void this.expireInBackground(), this.d.graceMs);
+    }
   }
 
   private async expireInBackground(): Promise<void> {
@@ -92,18 +98,17 @@ export class EphemeralLifecycle {
       this.d.hooks.setMasked(false);
       return;
     }
-    if (this.now() - at >= this.d.graceMs) {
+    if (this.d.graceMs !== null && this.now() - at >= this.d.graceMs) {
       await this.d.hooks.purgeAll('grace-expired'); // 타이머가 멈춰 있던 경우 포함
       this.d.hooks.setMasked(false);
       return;
     }
     this.d.hooks.setMasked(false);
-    let ok = false;
     try {
-      ok = await this.d.hooks.resumeTransport();
+      // 즉시 복구되지 않아도 파기하지 않는다 — 컨트롤러가 재시도하거나 명시적 종료를 기다린다.
+      await this.d.hooks.resumeTransport();
     } catch {
-      ok = false;
+      /* 복구 실패 처리는 컨트롤러 책임 */
     }
-    if (!ok) await this.d.hooks.purgeAll('resume-failed');
   }
 }

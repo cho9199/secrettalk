@@ -46,6 +46,7 @@ export type C2S =
   | { t: 'invite.accept'; reqId: string; token: string; alias?: string } // 유일한 소비 지점
   | { t: 'invite.decline'; reqId: string; token: string; block?: boolean }
   | { t: 'invite.revoke'; reqId: string; token: string }
+  /** resumeKey: (sessionId, role) HMAC 서명 토큰. 서버 재시작 후에도 세션 복원에 쓴다. */
   | { t: 'session.resume'; reqId: string; sessionId: string; resumeKey: string }
   | { t: 'session.close'; sessionId: string }
   | { t: 'signal'; sessionId: string; data: SignalPayload }

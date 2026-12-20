@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TOKEN_PATTERN } from '../../shared/protocol';
-import { MAX_INVITE_TTL_MS, MIN_INVITE_TTL_MS, DEFAULT_SERVER_CONFIG, assertValidConfig, loadConfig } from '../src/config';
+import { MAX_INVITE_TTL_MS, MIN_INVITE_TTL_MS, DEFAULT_SERVER_CONFIG, DEFAULT_SESSION_GRACE_MS, assertValidConfig, loadConfig } from '../src/config';
 import { CooldownRegistry } from '../src/cooldown';
 import { InviteStore } from '../src/inviteStore';
 
@@ -77,5 +77,15 @@ describe('server config', () => {
     expect(() => assertValidConfig({ ...DEFAULT_SERVER_CONFIG, inviteTtlMs: MAX_INVITE_TTL_MS + 1 })).toThrow();
     expect(() => assertValidConfig({ ...DEFAULT_SERVER_CONFIG, inviteTtlMs: MAX_INVITE_TTL_MS })).not.toThrow();
     expect(() => loadConfig({ INVITE_TTL_MS: '60000' } as NodeJS.ProcessEnv)).toThrow();
+  });
+
+  it('세션 유예 기본값은 24시간 — 환경변수 없이도 긴 유예가 적용된다', () => {
+    expect(DEFAULT_SESSION_GRACE_MS).toBe(24 * 60 * 60_000);
+    expect(DEFAULT_SERVER_CONFIG.sessionGraceMs).toBe(DEFAULT_SESSION_GRACE_MS);
+    const cfg = loadConfig({} as NodeJS.ProcessEnv);
+    expect(cfg.sessionGraceMs).toBe(DEFAULT_SESSION_GRACE_MS);
+    expect(cfg.resumeSecret.length).toBeGreaterThanOrEqual(16);
+    expect(loadConfig({ SESSION_SECRET: 'a-different-secret-for-tests' } as NodeJS.ProcessEnv).resumeSecret).toBe('a-different-secret-for-tests');
+    expect(loadConfig({ SESSION_GRACE_MS: '60000' } as NodeJS.ProcessEnv).sessionGraceMs).toBe(60_000);
   });
 });

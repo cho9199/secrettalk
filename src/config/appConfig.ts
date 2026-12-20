@@ -9,7 +9,12 @@ export const BUFFERED_AMOUNT_HIGH = 1024 * 1024; // 이 값을 넘으면 송신 
 export const BUFFERED_AMOUNT_LOW = 256 * 1024; // bufferedAmountLowThreshold
 export const CACHE_FLUSH_BYTES = 256 * 1024; // 임시 파일 기록 단위(브리지 호출 횟수 절감)
 export const RECEIVE_CACHE_CAP_BYTES = 5 * FILE_MAX_BYTES; // 한 대화에서 동시에 보관 가능한 수신 파일 총량
-export const BACKGROUND_GRACE_MS = 45_000; // 백그라운드 유예 (설정 가능)
+/**
+ * 백그라운드 유지 시간(ms).
+ * null = 무제한 — 화면을 꺼거나 다른 앱을 써도 사용자가 '나가기'를 누르기 전까지 대화를 자동 파기하지 않는다.
+ * (숫자를 넣으면 그 시간이 지나면 백그라운드에서 파기하는 예전 동작으로 돌아간다 — 테스트/설정용)
+ */
+export const BACKGROUND_GRACE_MS: number | null = null;
 export const MAX_MESSAGE_CHARS = 4_000;
 
 /**
@@ -44,7 +49,8 @@ export interface AppConfig {
   ackTimeoutMs: number;
   /** 내보내기(공유 시트) 후 임시 파일을 지우기까지의 지연. 안드로이드는 공유 완료를 알 수 없어 여유를 둔다 */
   exportCleanupDelayMs: number;
-  graceMs: number;
+  /** 백그라운드 유지 시간(ms). null 이면 무제한(나가기 전까지 유지) */
+  graceMs: number | null;
   renegotiateTimeoutMs: number;
   /** 수락 후 최초 P2P 연결 제한시간 */
   connectTimeoutMs: number;
@@ -88,6 +94,6 @@ export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   }
   if (!(c.bufferedLow > 0 && c.bufferedLow < c.bufferedHigh)) throw new RangeError('0 < bufferedLow < bufferedHigh required');
   if (!(c.fileMaxBytes > 0)) throw new RangeError('fileMaxBytes must be positive');
-  if (c.graceMs < 0) throw new RangeError('graceMs must be >= 0');
+  if (c.graceMs !== null && c.graceMs < 0) throw new RangeError('graceMs must be >= 0 or null (unlimited)');
   return c;
 }
