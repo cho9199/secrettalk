@@ -1,0 +1,11 @@
+node_modules
+dist
+android
+ios
+*.log
+.env
+.env.local
+.env.*.local
+keystore
+*.jks
+*.keystore

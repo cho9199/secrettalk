@@ -1,0 +1,119 @@
+/* 휘발 채팅 — 토큰: Fog / Paper / Deep teal / Ink / Ember(소멸·경고 전용) */
+:root {
+  color-scheme: light;
+  --vc-fog: #e6ebea;
+  --vc-paper: #f7f9f8;
+  --vc-teal: #1b4750;
+  --vc-ink: #22302f;
+  --vc-line: #9db9bc;
+  --vc-ember: #c8452b;
+  --vc-muted: #5b6b6a;
+
+  --ion-font-family: 'Pretendard Variable', Pretendard, 'Apple SD Gothic Neo', 'Noto Sans KR', system-ui, sans-serif;
+  --ion-background-color: var(--vc-fog);
+  --ion-text-color: var(--vc-ink);
+  --ion-toolbar-background: var(--vc-fog);
+  --ion-toolbar-color: var(--vc-ink);
+  --ion-toolbar-border-color: transparent;
+
+  --ion-color-primary: #1b4750;
+  --ion-color-primary-rgb: 27, 71, 80;
+  --ion-color-primary-contrast: #ffffff;
+  --ion-color-primary-contrast-rgb: 255, 255, 255;
+  --ion-color-primary-shade: #183e46;
+  --ion-color-primary-tint: #325962;
+
+  --ion-color-danger: #c8452b;
+  --ion-color-danger-rgb: 200, 69, 43;
+  --ion-color-danger-contrast: #ffffff;
+  --ion-color-danger-contrast-rgb: 255, 255, 255;
+  --ion-color-danger-shade: #b03c25;
+  --ion-color-danger-tint: #ce5740;
+}
+
+body {
+  letter-spacing: -0.01em;
+  word-break: keep-all; /* 한글 어절 단위 줄바꿈 */
+}
+
+.vc-wrap {
+  max-width: 30rem;
+  margin: 0 auto;
+  padding: 1.25rem 1.25rem 2rem;
+}
+
+.vc-title {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.vc-lede {
+  margin: 0 0 1.75rem;
+  max-width: 24rem;
+  color: var(--vc-muted);
+  font-size: 1rem;
+  line-height: 1.65;
+}
+
+.vc-section {
+  margin-top: 2rem;
+}
+
+.vc-section h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.vc-note {
+  margin: 0.5rem 0 0;
+  color: var(--vc-muted);
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+
+.vc-notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+  padding: 0.75rem 0.875rem;
+  background: var(--vc-paper);
+  border-left: 3px solid var(--vc-ember);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.vc-field {
+  --background: var(--vc-paper);
+  --padding-start: 0.875rem;
+  --padding-end: 0.875rem;
+  border: 1px solid var(--vc-line);
+  border-radius: 4px;
+  font-size: 0.9375rem;
+}
+
+/* 소멸선: 남은 시간만큼 줄어드는 헤어라인 */
+.vanish {
+  height: 2px;
+  background: var(--vc-ember);
+  transform-origin: left center;
+  transition: transform 0.5s linear;
+}
+.vanish-track {
+  background: rgba(34, 48, 47, 0.12);
+}
+
+:focus-visible {
+  outline: 2px solid var(--vc-teal);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vanish {
+    transition: none;
+  }
+}
