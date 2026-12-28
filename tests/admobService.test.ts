@@ -243,7 +243,7 @@ describe('AdMob 정적 가드', () => {
     return out;
   }
   const clientFiles = walk(join(ROOT, 'src'), ['.ts', '.vue']);
-  const rel = (f: string) => relative(ROOT, f);
+  const rel = (f: string) => relative(ROOT, f).replaceAll('\\', '/');
   const read = (f: string) => readFileSync(f, 'utf8');
 
   it('네이티브 광고 플러그인은 admobService.ts 에서 dynamic import 로만 불러온다 (정적 import 금지)', () => {

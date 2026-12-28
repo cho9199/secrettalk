@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DisplayNameField from '@/components/DisplayNameField.vue';
+import { displayName } from '@/stores/displayName';
 import { computed } from 'vue';
 import { IonButton, IonContent, IonPage, IonSpinner } from '@ionic/vue';
 import { useRuntime } from '@/app/runtime';
@@ -41,7 +43,8 @@ const REASON: Record<string, string> = {
           <p class="vc-lede">수락하기 전에는 어떤 연결도 만들어지지 않아요. 수락하면 두 기기가 직접 연결되고, 대화는 어디에도 저장되지 않습니다.</p>
           <p class="left">남은 시간 {{ formatRemaining(remainingMs) }}</p>
 
-          <ion-button expand="block" :disabled="expired" @click="controller.acceptInvite()">수락하고 대화 시작</ion-button>
+          <display-name-field />
+          <ion-button expand="block" :disabled="expired || !displayName.trim()" @click="controller.acceptInvite()">수락하고 대화 시작</ion-button>
           <ion-button expand="block" fill="outline" @click="controller.declineInvite(false)">거절</ion-button>
           <ion-button expand="block" fill="clear" color="danger" @click="controller.declineInvite(true)">거절하고 이 상대 차단</ion-button>
           <ion-button expand="block" fill="clear" @click="controller.dismissIncoming()">나중에 (아무것도 하지 않음)</ion-button>

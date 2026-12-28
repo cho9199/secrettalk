@@ -9,6 +9,7 @@ import { useSessionStore } from '@/stores/session';
 const routes: RouteRecordRaw[] = [
   { path: '/', redirect: '/home' },
   { path: '/home', component: () => import('@/views/HomePage.vue') },
+  { path: '/group', component: () => import('@/views/GroupPage.vue') },
   { path: '/invite', component: () => import('@/views/InvitePage.vue'), meta: { phases: ['incoming'] } },
   { path: '/chat', component: () => import('@/views/ChatPage.vue'), meta: { phases: ['negotiating', 'connected', 'reconnecting'] } },
 ];

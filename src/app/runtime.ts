@@ -11,6 +11,7 @@ import { useTransferStore } from '@/modules/fileTransfer/transferStore';
 import { useInviteStore } from '@/modules/invite/inviteStore';
 import { SignalingClient, type SignalingTransport } from '@/modules/signaling/signalingClient';
 import { SupabaseSignalingClient } from '@/modules/signaling/supabaseSignalingClient';
+import { displayName } from '@/stores/displayName';
 import { useChatStore } from '@/stores/chat';
 import { useLifecycleStore } from '@/stores/lifecycle';
 import { useSessionStore } from '@/stores/session';
@@ -46,6 +47,7 @@ export function createRuntime(overrides: Partial<AppConfig> = {}): AppRuntime {
 
   const controller = new ChatController({
     config,
+    alias: () => displayName.value.trim() || undefined,
     signaling,
     stores: { session: useSessionStore(), invite: useInviteStore(), chat: useChatStore(), transfer: useTransferStore() },
     cache,

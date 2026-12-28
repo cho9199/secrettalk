@@ -195,8 +195,9 @@ describe('E2E: 실제 시그널링 서버 + 실제 SignalingClient + 연결된 �
     clients.push(live);
     await live.connect();
     const pending = live.peekInvite('A'.repeat(22));
+    const rejected = expect(pending).rejects.toBeInstanceOf(SignalingError);
     await server.close();
-    await expect(pending).rejects.toBeInstanceOf(SignalingError);
+    await rejected;
     expect(live.state).toBe('closed');
     expect(() => live.send({ t: 'ping' })).toThrow(SignalingError);
     server = createSignalingServer({ ...DEFAULT_SERVER_CONFIG, host: '127.0.0.1', port: 0 }, { autoSweep: false });

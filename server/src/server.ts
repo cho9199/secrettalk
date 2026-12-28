@@ -13,6 +13,7 @@ import { InviteStore, type InviteRecord } from './inviteStore';
 import { LANDING_HEADERS, renderLanding } from './landing';
 import { SessionRegistry, type Conn } from './sessionRegistry';
 import { parseC2S, sanitizeAlias } from './validate';
+import { attachGroupRooms } from './groupRooms';
 
 export interface ServerDeps {
   /** 테스트용 시계 주입 */
@@ -77,6 +78,11 @@ export function createSignalingServer(cfg: ServerConfig, deps: ServerDeps = {}):
   const http: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const isRead = req.method === 'GET' || req.method === 'HEAD';
+    if (isRead && url.pathname === '/group-version') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ version: 'group10-v1' }));
+      return;
+    }
     if (isRead && url.pathname === '/healthz') {
       res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }).end(req.method === 'HEAD' ? undefined : 'ok');
       return;
@@ -89,7 +95,8 @@ export function createSignalingServer(cfg: ServerConfig, deps: ServerDeps = {}):
     res.writeHead(404, { 'Cache-Control': 'no-store' }).end();
   });
 
-  const wss = new WebSocketServer({ server: http, maxPayload: cfg.maxPayloadBytes });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: cfg.maxPayloadBytes });
+  const groups = attachGroupRooms(http, wss);
 
   // ── 핸들러 ──
   const invalid = (conn: ClientConn, reqId: string, reason: InviteInvalidReason, retryAfterMs?: number) =>
@@ -208,7 +215,7 @@ export function createSignalingServer(cfg: ServerConfig, deps: ServerDeps = {}):
       sessions.detach(conn);
       cooldown.forget(conn.id);
     });
-    ws.on('error', () => ws.terminate());
+    ws.on('error', () => { /* ws completes the protocol close handshake */ });
   });
 
   function sweep(): void {
@@ -244,6 +251,7 @@ export function createSignalingServer(cfg: ServerConfig, deps: ServerDeps = {}):
     close: () =>
       new Promise<void>((resolve) => {
         timers.forEach(clearInterval);
+        groups.close();
         timers = [];
         for (const c of clients.values()) c.ws.terminate();
         wss.close(() => http.close(() => resolve()));

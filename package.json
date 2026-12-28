@@ -9,6 +9,7 @@
     "build": "vue-tsc --noEmit && vite build",
     "typecheck": "vue-tsc --noEmit && tsc --noEmit -p server/tsconfig.json",
     "test": "vitest run",
+    "start": "tsx server/src/index.ts",
     "server": "tsx server/src/index.ts",
     "cap:sync": "cap sync"
   },

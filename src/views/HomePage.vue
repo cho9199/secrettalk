@@ -5,6 +5,9 @@ import { Share } from '@capacitor/share';
 import { helpCircleOutline } from 'ionicons/icons';
 import QRCode from 'qrcode';
 import { useRuntime } from '@/app/runtime';
+import DisplayNameField from '@/components/DisplayNameField.vue';
+import { displayName } from '@/stores/displayName';
+import { useRouter } from 'vue-router';
 import UsageGuide from '@/components/UsageGuide.vue';
 import { formatRemaining, useNow } from '@/lib/useNow';
 import { admob } from '@/modules/ads/admobService';
@@ -14,6 +17,7 @@ import { SignalingError } from '@/modules/signaling/signalingClient';
 import { useSessionStore } from '@/stores/session';
 
 const { controller } = useRuntime();
+const router = useRouter();
 const session = useSessionStore();
 const invite = useInviteStore();
 const now = useNow();
@@ -76,6 +80,7 @@ function describe(e: unknown): string {
 }
 
 async function createInvite() {
+  if (!displayName.value.trim()) { await toast('내 이름을 입력해 주세요.'); return; }
   busy.value = true;
   try {
     session.clearNotice();
@@ -88,6 +93,7 @@ async function createInvite() {
 }
 
 async function openPasted() {
+  if (!displayName.value.trim()) { await toast('내 이름을 입력해 주세요.'); return; }
   try {
     session.clearNotice();
     await controller.openInvite(pasted.value);
@@ -103,7 +109,7 @@ async function shareLink() {
   const link = h.webLink ?? h.deepLink;
   try {
     if ((await Share.canShare()).value) {
-      await Share.share({ title: '대화 초대', text: '대화에 초대합니다. 링크를 열어 확인해 주세요.', url: link });
+      await Share.share({ url: link });
       return;
     }
   } catch {
@@ -163,16 +169,18 @@ async function copyLink() {
           <h1 class="vc-title">저장되지 않는 대화</h1>
           <p class="vc-lede">두 기기가 직접 연결되고, 대화와 파일은 서버나 기기 어디에도 남지 않아요. 대화는 나가기를 누를 때까지 유지됩니다.</p>
 
-          <ion-button expand="block" :disabled="busy || cooldownMs > 0" @click="createInvite">
+          <display-name-field />
+          <ion-button expand="block" :disabled="busy || cooldownMs > 0 || !displayName.trim()" @click="createInvite">
             <ion-spinner v-if="busy" name="dots" />
             <template v-else>초대 만들기</template>
           </ion-button>
           <p v-if="cooldownMs > 0" class="vc-note">상대가 거절했어요. {{ Math.ceil(cooldownMs / 1000) }}초 뒤에 다시 초대할 수 있어요.</p>
 
+          <ion-button expand="block" fill="outline" @click="router.push('/group')">그룹 채팅 · 최대 10명</ion-button>
           <section class="vc-section">
             <h2>받은 초대 링크 열기</h2>
             <ion-input v-model="pasted" class="vc-field" placeholder="링크를 붙여넣으세요" inputmode="url" autocapitalize="off" :spellcheck="false" @keyup.enter="openPasted" />
-            <ion-button class="open" fill="outline" :disabled="!pasted.trim()" @click="openPasted">확인하기</ion-button>
+            <ion-button class="open" fill="outline" :disabled="!pasted.trim() || !displayName.trim()" @click="openPasted">확인하기</ion-button>
             <p class="vc-note">링크를 열어도 수락하기 전에는 아무 연결도 만들어지지 않아요. 카메라 앱으로 QR을 스캔해도 됩니다.</p>
           </section>
         </template>

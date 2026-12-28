@@ -25,7 +25,7 @@ function code(file: string): string {
 
 const clientFiles = walk(join(ROOT, 'src'), ['.ts', '.vue']);
 const serverFiles = walk(join(ROOT, 'server/src'), ['.ts']);
-const rel = (f: string) => relative(ROOT, f);
+const rel = (f: string) => relative(ROOT, f).replace(/\\/g, '/');
 
 describe('무저장 원칙 (정적 가드)', () => {
   it('클라이언트: 브라우저/단말 영속 저장소 API 를 사용하지 않는다', () => {
